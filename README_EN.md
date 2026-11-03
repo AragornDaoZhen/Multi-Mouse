@@ -107,3 +107,9 @@ Uses Windows built-in GDI+ to load PNG images, renders to 32-bit BGRA DIB sectio
 
 - **Executor**：DeepSeek V4
 - **Designer / Jack-of-all-trades**：AragornDaoZhen
+
+## License
+
+[MIT](LICENSE) © 2026 AragornDaoZhen
+
+Free to use, modify, distribute and sell, as long as the copyright notice is retained.

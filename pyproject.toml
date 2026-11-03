@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "multimouse"
 version = "1.0.1"
 description = "Use multiple physical mice independently on Windows — each with its own cursor and click target"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.8"
 authors = [{name = "AragornDaoZhen"}]
 keywords = ["windows", "mouse", "multi-cursor", "raw-input", "dual-mouse"]

@@ -107,3 +107,9 @@ pyinstaller --onefile --console run.py
 
 - **执行者**：DeepSeek V4
 - **设计者 / 打杂的**：AragornDaoZhen
+
+## 协议
+
+[MIT](LICENSE) © 2026 AragornDaoZhen
+
+可自由使用、修改、分发、商用，保留版权声明即可。
