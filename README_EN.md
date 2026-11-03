@@ -4,14 +4,24 @@ Use multiple physical mice simultaneously on Windows, each with its own cursor a
 
 ## Quick Start
 
-**With Python installed:**
+**Option 1: Download the .exe (recommended, no Python needed)**
+
+Grab both files from [Releases](https://github.com/AragornDaoZhen/Multi-Mouse/releases/latest):
+
+| File | Purpose |
+|------|---------|
+| `multimouse.exe` | Main program — double-click to run, close the console to exit |
+| `multimouse-settings.exe` | Settings panel — visual parameter editor |
+
+Each exe is standalone and runs on its own with no companion files. The settings panel writes `config.json` next to itself on first Apply.
+
+**Option 2: Run from source (Python 3.8+)**
 ```
 python run.py
 ```
 Or double-click `启动多鼠标.bat`. Close the window to exit.
 
-**Without Python:**
-Use PyInstaller to create a standalone executable:
+**Option 3: Build it yourself**
 ```
 pip install pyinstaller
 pyinstaller --onefile --console run.py
@@ -20,13 +30,15 @@ Run the generated `dist\run.exe`.
 
 ## Settings Panel
 
-Double-click `设置面板.bat` or run `python settings_gui.py` to open the visual settings panel.
+Double-click `设置面板.bat`, run `python settings_gui.py`, or launch `multimouse-settings.exe`.
 
 Adjustable parameters: cursor size, border width, transparency, move throttle, hover takeover time, stationary display time, per-mouse colors, hover on/off, language toggle (中文/English).
 
+Changes are written to `config.json` in the exe / project root and take effect after restarting the main program. When no `config.json` exists, built-in defaults are used — this is not an error.
+
 ## Custom Cursor Icons
 
-Place PNG images in the project root directory (~32×32 recommended, transparent background supported):
+Place PNG images in the **same folder as `multimouse.exe`** (the project root when running from source), ~32×32 recommended, transparent background supported:
 
 | Filename | Mouse |
 |----------|-------|

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "multimouse"
-version = "1.0.0"
+version = "1.0.1"
 description = "Use multiple physical mice independently on Windows — each with its own cursor and click target"
 readme = "README.md"
 license = {text = "MIT"}

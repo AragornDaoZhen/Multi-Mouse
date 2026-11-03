@@ -4,14 +4,24 @@
 
 ## 快速开始
 
-**有 Python 环境：**
+**方式一：下载 .exe（推荐，无需 Python）**
+
+从 [Releases](https://github.com/AragornDaoZhen/Multi-Mouse/releases/latest) 下载：
+
+| 文件 | 用途 |
+|------|------|
+| `multimouse.exe` | 主程序，双击运行，关闭控制台窗口即退出 |
+| `multimouse-settings.exe` | 设置面板，可视化调参数 |
+
+单个 exe 即可运行，无需附带任何其他文件。想要自定义参数时，用设置面板点「应用」，会在同目录自动生成 `config.json`。
+
+**方式二：从源码运行（有 Python 环境，需 3.8+）**
 ```
 python run.py
 ```
 或双击 `启动多鼠标.bat`，关闭窗口即退出。
 
-**无 Python 环境：**
-使用 PyInstaller 打包：
+**方式三：自己打包**
 ```
 pip install pyinstaller
 pyinstaller --onefile --console run.py
@@ -20,13 +30,15 @@ pyinstaller --onefile --console run.py
 
 ## 设置面板
 
-双击 `设置面板.bat` 或运行 `python settings_gui.py` 打开可视化设置面板。
+双击 `设置面板.bat`，或运行 `python settings_gui.py`，或直接运行 `multimouse-settings.exe`。
 
 可调整参数：光标大小、边框粗细、透明度、移动节流、悬停接管时间、静止显示时间、各鼠标颜色、悬停开关、语言切换（中文/English）。
 
+参数改动写入 exe / 项目根目录下的 `config.json`，**重启主程序后生效**。没有 `config.json` 时使用内置默认值，不会报错。
+
 ## 自定义光标图标
 
-在项目根目录放置 PNG 图片（建议 32×32 左右，带透明背景）：
+在与 `multimouse.exe`（源码运行时为项目根目录）**同一目录**放置 PNG 图片，建议 32×32 左右、带透明背景：
 
 | 文件名 | 对应鼠标 |
 |--------|----------|
