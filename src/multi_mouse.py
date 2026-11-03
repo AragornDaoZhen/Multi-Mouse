@@ -25,20 +25,31 @@ import atexit
 # Config loader
 # ============================================================================
 
+def app_base_dir():
+    """Directory holding config.json and the cursorN.png files.
+
+    Frozen (PyInstaller): the folder containing the .exe, so a user can drop
+    cursor0.png next to multimouse.exe.  Inside a onefile bundle __file__ points
+    into the temporary extraction directory, which is why this cannot be derived
+    from __file__ alone.
+    Source checkout: the repository root, one level above src/.
+    """
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 def load_config():
     """Load config.json from the project directory or PyInstaller bundle."""
-    import sys as _sys
-    # PyInstaller bundle: look in exe directory first
-    base = os.path.dirname(_sys.executable) if getattr(_sys, 'frozen', False) else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    config_path = os.path.join(base, "config.json")
+    config_path = os.path.join(app_base_dir(), "config.json")
     defaults = {
-        "cursor_size": 14,
+        "cursor_size": 17,
         "primary_color": [160, 160, 160],
-        "secondary_colors": [[60, 140, 255], [80, 200, 80], [255, 80, 80], [255, 180, 50]],
+        "secondary_colors": [[151, 185, 255], [80, 200, 80], [255, 80, 80], [255, 180, 50]],
         "hover_threshold": 0.2,
         "overlay_stationary_timeout": 0.25,
         "move_throttle_px": 3,
-        "overlay_border_px": 2,
+        "overlay_border_px": 1,
         "overlay_interior_alpha": 180,
         "secondary_hover_enabled": True,
     }
@@ -65,6 +76,7 @@ WM_INPUT = 0x00FF
 WM_DESTROY = 0x0002
 WM_CLOSE = 0x0010
 WM_QUIT = 0x0012
+WM_DISPLAYCHANGE = 0x007E
 
 # --- Raw Input ---
 RIM_TYPEMOUSE = 0
@@ -544,8 +556,16 @@ class CursorOverlay:
         WNDPROC = ctypes.WINFUNCTYPE(w.LPARAM, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
 
         def wnd_proc(hwnd, msg, wparam, lparam):
+            if msg == WM_CLOSE:
+                # Destroyed on the thread that owns the window, which is where
+                # the message loop lives — never call DestroyWindow from another
+                # thread.
+                user32.DestroyWindow(hwnd)
+                return 0
             if msg == WM_DESTROY:
-                user32.PostQuitMessage(0)
+                # Do NOT PostQuitMessage here: all overlays share the manager's
+                # message thread, so quitting would stop the loop after the
+                # first overlay is torn down.
                 return 0
             return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
@@ -690,9 +710,19 @@ class CursorOverlay:
             user32.ShowWindow(self.hwnd, 8)  # SW_SHOWNOACTIVATE
 
     def destroy(self):
-        if self.hwnd:
-            user32.DestroyWindow(self.hwnd)
-            self.hwnd = None
+        """Tear down the overlay window.
+
+        DestroyWindow must run on the thread that created the window. Overlays
+        are created inside the manager's message thread, so ask that thread to
+        do it via WM_CLOSE instead of destroying from the caller's thread; fall
+        back to a direct destroy only if the window does not respond.
+        """
+        if not self.hwnd:
+            return
+        hwnd = self.hwnd
+        self.hwnd = None
+        if not user32.PostMessageW(hwnd, WM_CLOSE, 0, 0):
+            user32.DestroyWindow(hwnd)
 
 # ============================================================================
 # Multi-Mouse Manager
@@ -723,6 +753,8 @@ class MultiMouseManager:
         self.independent_mode = False
         self.cursor_x = 0
         self.cursor_y = 0
+        self.init_error = None
+        self._init_done = threading.Event()
 
         # Config-driven values
         self.colors = [bgra_pixel(*c) for c in config.get("secondary_colors", [[60, 140, 255]])]
@@ -733,15 +765,42 @@ class MultiMouseManager:
         self.throttle_sq = self.move_throttle_px * self.move_throttle_px
         self.secondary_hover = config.get("secondary_hover_enabled", True)
 
-        # Cache virtual desktop dims
+        # Cache virtual desktop rect (refreshed on WM_DISPLAYCHANGE)
+        self._refresh_virtual_desktop()
+
+        # Throttle state
+        self._last_move_x = -1
+        self._last_move_y = -1
+
+    # ------------------------------------------------------------------
+    # Virtual desktop geometry
+    # ------------------------------------------------------------------
+
+    def _refresh_virtual_desktop(self):
+        """Re-read the bounding rect of all monitors.
+
+        SM_X/YVIRTUALSCREEN is the top-left corner of the virtual desktop and is
+        NEGATIVE when a monitor sits left of or above the primary display.
+        Called at startup and again on WM_DISPLAYCHANGE (monitor hot-plug,
+        resolution change, RDP session switch).
+        """
         self._virt_x = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
         self._virt_y = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
         self._virt_w = user32.GetSystemMetrics(SM_CXVIRTUALSCREEN) or user32.GetSystemMetrics(SM_CXSCREEN)
         self._virt_h = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN) or user32.GetSystemMetrics(SM_CYSCREEN)
 
-        # Throttle state
-        self._last_move_x = -1
-        self._last_move_y = -1
+    def _clamp_to_virtual_desktop(self, x, y):
+        """Clamp a point into the virtual desktop rect.
+
+        The lower bound must be the virtual desktop origin, not 0: with a
+        secondary monitor to the left of (or above) the primary one the whole
+        usable area there has negative coordinates, and a hard-coded 0 clamp
+        would pin the cursor to the edge of the primary screen so the extra
+        monitors could never be reached.
+        """
+        x = max(self._virt_x, min(x, self._virt_x + self._virt_w - 1))
+        y = max(self._virt_y, min(y, self._virt_y + self._virt_h - 1))
+        return x, y
 
     def start(self):
         """Start tracking multiple mice."""
@@ -749,13 +808,18 @@ class MultiMouseManager:
         self.thread = threading.Thread(target=self._message_loop, daemon=False)
         self.thread.start()
 
-        for _ in range(50):
-            if self.msg_hwnd is not None:
-                break
-            time.sleep(0.02)
+        # Wait until the message thread has finished (or failed) its setup:
+        # window created, raw input registered, hook installed.
+        self._init_done.wait(timeout=2.0)
+
+        if self.init_error:
+            raise RuntimeError(self.init_error)
 
         if self.msg_hwnd is None:
             raise RuntimeError("Failed to create message window. Try running as administrator?")
+
+        if not self.running:
+            raise RuntimeError("Multi-Mouse failed to initialise. See the messages above.")
 
         if self.independent_mode:
             mode_desc = "Independent - each mouse has its own cursor"
@@ -815,6 +879,10 @@ class MultiMouseManager:
             if msg == WM_INPUT:
                 self._handle_raw_input(lparam)
                 return 0
+            elif msg == WM_DISPLAYCHANGE:
+                # Monitor plugged/unplugged, resolution or arrangement changed
+                self._refresh_virtual_desktop()
+                return 0
             elif msg == WM_CLOSE:
                 user32.DestroyWindow(hwnd)
                 return 0
@@ -840,18 +908,32 @@ class MultiMouseManager:
         )
 
         if not self.msg_hwnd:
+            self.init_error = f"CreateWindowEx failed (error {kernel32.GetLastError()})"
             self.running = False
+            self._init_done.set()
             return
 
         # Register for raw mouse input (INPUTSINK only — we use a
         # low-level hook to block physical events, which is more
         # reliable than RIDEV_NOLEGACY).
+        #
+        # SAFETY: this must succeed BEFORE the hook is installed. If raw input
+        # is unavailable but the hook still blocks physical events, every mouse
+        # on the machine goes dead with no way to recover except killing the
+        # process. Abort instead.
         rid = RAWINPUTDEVICE()
         rid.usUsagePage = 0x01
         rid.usUsage = 0x02
         rid.dwFlags = RIDEV_INPUTSINK
         rid.hwndTarget = self.msg_hwnd
-        user32.RegisterRawInputDevices(byref(rid), 1, sizeof(rid))
+        if not user32.RegisterRawInputDevices(byref(rid), 1, sizeof(rid)):
+            print("ERROR: failed to register raw mouse input (error "
+                  f"{kernel32.GetLastError()}).")
+            print("Aborting without installing the input hook so your mouse keeps working.")
+            self.init_error = "Failed to register raw mouse input."
+            self.running = False
+            self._init_done.set()
+            return
 
         # Install low-level mouse hook to block ALL physical mouse
         # events from reaching applications. Raw input (WM_INPUT)
@@ -876,9 +958,23 @@ class MultiMouseManager:
         )
 
         if not self._ll_hook:
-            print("Warning: Low-level mouse hook failed. Clicks may behave oddly.")
+            # Without the hook, physical events reach applications AND we still
+            # synthesise our own, so every click would fire twice. Undo the raw
+            # input registration and bail out instead of half-working.
+            print("ERROR: failed to install the low-level mouse hook (error "
+                  f"{kernel32.GetLastError()}).")
+            print("Aborting. Try running as administrator, or check whether a "
+                  "security tool is blocking global hooks.")
+            rid.dwFlags = RIDEV_REMOVE
+            rid.hwndTarget = None
+            user32.RegisterRawInputDevices(byref(rid), 1, sizeof(rid))
+            self.init_error = "Failed to install the low-level mouse hook."
+            self.running = False
+            self._init_done.set()
+            return
 
         self.independent_mode = True
+        self._init_done.set()
         print("Independent mode active - each mouse has its own cursor.")
 
         msg = MSG()
@@ -934,9 +1030,9 @@ class MultiMouseManager:
                 mouse_id = self._mouse_id_counter
                 self._mouse_id_counter += 1
 
-                # Resolve custom cursor paths relative to project directory
-                script_dir = os.path.dirname(os.path.abspath(__file__))
-                project_dir = os.path.dirname(script_dir)  # up one level from src/
+                # Resolve custom cursor paths relative to the app directory
+                # (repo root in source mode, exe folder when frozen)
+                project_dir = app_base_dir()
 
                 if is_primary:
                     self.primary_device = hdevice
@@ -993,13 +1089,9 @@ class MultiMouseManager:
 
             # ---- Movement ----
             if mouse.usFlags & MOUSE_MOVE_ABSOLUTE:
-                virt_x = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
-                virt_y = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
-                virt_w = user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
-                virt_h = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
-                if virt_w > 0 and virt_h > 0:
-                    state["x"] = virt_x + int((mouse.lLastX / 65535.0) * virt_w)
-                    state["y"] = virt_y + int((mouse.lLastY / 65535.0) * virt_h)
+                if self._virt_w > 0 and self._virt_h > 0:
+                    state["x"] = self._virt_x + int((mouse.lLastX / 65535.0) * self._virt_w)
+                    state["y"] = self._virt_y + int((mouse.lLastY / 65535.0) * self._virt_h)
                 has_moved = True
             elif mouse.lLastX != 0 or mouse.lLastY != 0:
                 state["x"] += mouse.lLastX
@@ -1008,11 +1100,8 @@ class MultiMouseManager:
             else:
                 has_moved = False
 
-            # Clamp to virtual desktop bounds
-            sw = user32.GetSystemMetrics(SM_CXVIRTUALSCREEN) or user32.GetSystemMetrics(SM_CXSCREEN)
-            sh = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN) or user32.GetSystemMetrics(SM_CYSCREEN)
-            state["x"] = max(0, min(state["x"], sw - 1))
-            state["y"] = max(0, min(state["y"], sh - 1))
+            # Clamp to the virtual desktop rect (origin may be negative)
+            state["x"], state["y"] = self._clamp_to_virtual_desktop(state["x"], state["y"])
 
             # Track last movement time for overlay logic
             if has_moved:
@@ -1317,22 +1406,39 @@ def main():
     """Launch the multi-mouse utility."""
     global _manager
 
+    # Line-buffer stdout/stderr so diagnostics appear immediately when the
+    # output is redirected to a file or pipe (block buffering otherwise swallows
+    # everything if the process is killed).
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(line_buffering=True)
+        except Exception:
+            pass
+
     print("Initializing Multi-Mouse...")
     _manager = MultiMouseManager()
 
+    exit_code = 0
     try:
         _manager.start()
         while _manager.running:
             time.sleep(0.5)
     except KeyboardInterrupt:
         print("\nShutting down...")
+    except RuntimeError as e:
+        print(f"\nStartup failed: {e}")
+        exit_code = 1
     except Exception as e:
         print(f"Error: {e}")
         import traceback
         traceback.print_exc()
+        exit_code = 1
     finally:
         if _manager:
             _manager.stop()
+
+    return exit_code
+
 
 def cleanup():
     """Ensure cleanup on normal exit."""
@@ -1340,4 +1446,9 @@ def cleanup():
     if _manager and _manager.running:
         _manager.stop()
 
+
 atexit.register(cleanup)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

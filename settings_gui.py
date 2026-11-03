@@ -86,9 +86,38 @@ PARAM_DESC_KEYS = {
 }
 
 
+DEFAULTS = {
+    "cursor_size": 17,
+    "primary_color": [160, 160, 160],
+    "secondary_colors": [[151, 185, 255], [80, 200, 80], [255, 80, 80], [255, 180, 50]],
+    "hover_threshold": 0.2,
+    "overlay_stationary_timeout": 0.25,
+    "move_throttle_px": 3,
+    "overlay_border_px": 1,
+    "overlay_interior_alpha": 180,
+    "secondary_hover_enabled": True,
+    "language": "zh",
+}
+
+
 def load_config():
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
+    """Read config.json, falling back to defaults when it is missing.
+
+    A user who downloads only multimouse-settings.exe has no config.json next to
+    it. Raising here would just crash the panel, so start from the defaults and
+    write the file out on the first Apply.
+    """
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+            user = json.load(f)
+    except (OSError, ValueError):
+        return {
+            k: (list(v) if isinstance(v, list) else v)
+            for k, v in DEFAULTS.items()
+        }
+    for k, v in DEFAULTS.items():
+        user.setdefault(k, list(v) if isinstance(v, list) else v)
+    return user
 
 
 def save_config(cfg):
@@ -287,12 +316,17 @@ class SettingsPanel:
         self.cfg["overlay_stationary_timeout"] = self._stationary_var.get()
         self.cfg["secondary_hover_enabled"] = self._hover_enabled.get()
         self.cfg["language"] = self._lang
-        save_config(self.cfg)
+        try:
+            save_config(self.cfg)
+        except OSError as e:
+            # e.g. the exe sits in a read-only folder such as Program Files
+            messagebox.showerror("Settings", f"Could not save config.json:\n{e}")
+            return
         messagebox.showinfo("Settings", self.s("saved"))
 
     def _reset(self):
-        self._size_var.set(14)
-        self._border_var.set(2)
+        self._size_var.set(17)
+        self._border_var.set(1)
         self._alpha_var.set(180)
         self._throttle_var.set(3)
         self._hover_var.set(0.2)
